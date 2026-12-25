@@ -161,6 +161,8 @@ function here() {
 addEventListener("scroll", () => { if (BOOKS) here(); }, { passive: true });
 
 /* ── 시작 ── */
+if (navigator.serviceWorker) navigator.serviceWorker.register("sw.js");
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 const saved = [read(LOGIN, null), read(KANKEN, null)].find(x => x && Date.now() - x.t < KEEP);   // 칸켄을 연 기기면 그 열쇠로 연다
 if (!window.crypto || !crypto.subtle || !window.DecompressionStream) lock("이 브라우저에서는 열 수 없어요. 최신 Safari나 Chrome을 써 주세요.");
 else if (!saved) lock("");
