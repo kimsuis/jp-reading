@@ -10,7 +10,7 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&a
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const app = $("#app");
-const st = Object.assign({ known: {}, hide: false, left: false, total: {}, fix: {} }, read(STORE, {}));
+const st = Object.assign({ known: {}, hide: false, left: false, totals: {}, view: {}, fix: {} }, read(STORE, {}));
 let BOOKS = null, seen = null;
 
 /* ── 잠금 해제 ── */
@@ -48,7 +48,15 @@ const sentence = s => esc(s).replace(/\[\[(.*?)\]\]/g, "<mark>$1</mark>").replac
 const useLine = (use, say) => !use ? "" : `<p class="use">${use === "회화" ? "회화에서도 써요" : use === "글말" ? "글말" : "전문어"}${say ? ` → 회화는 <span class="jp" lang="ja">${esc(say)}</span>` : ""}</p>`;
 const part = ([w, r, m, use, say, tip]) => `<li><b class="jp" lang="ja">${esc(w)}</b>${r === w ? "" : `<span class="jp read" lang="ja">${esc(r)}</span>`}${esc(m)}${useLine(use, say)}<p>${esc(tip)}</p></li>`;
 // 글씨 크기나 가로·세로를 바꾸면 앱의 쪽이 달라진다. 확인된 기준점(fix, 직접 맞춘 쪽)과 책 끝 사이를 비율로 나눠 옮긴다
-const totalOf = b => st.total[b.title] || b.now;
+const viewOf = b => st.view[b.title] || b.view;
+const keyOf = v => v.f + (v.h ? "h" : "");
+const knownOf = b => (st.totals[b.title] || {})[keyOf(viewOf(b))] || b.known[keyOf(viewOf(b))];
+function guess(b) {
+  const { f, h } = viewOf(b), a = b.app, n = (size, per) => Math.max(1, Math.floor(size / (per * f)));
+  const chars = n(h ? a.wide : a.tall, a.char), lines = n(h ? a.tall : a.wide, a.line);
+  return Math.round(a.front + (a.para + a.chars / chars) / lines);
+}
+const totalOf = b => knownOf(b) || guess(b);
 const exact = b => totalOf(b) === b.pages;
 const posOf = (b, at) => at[0] - 1 + (at[1] - 1) / b.lines;
 function pageOf(b, x) {
@@ -57,7 +65,7 @@ function pageOf(b, x) {
   if (mine[x.n]) return mine[x.n];
   const pts = ((b.fix || {})[total] || []).map(f => [posOf(b, f), f[2] - 1])
     .concat(b.notes.filter(y => mine[y.n]).map(y => [posOf(b, y.at), mine[y.n] - .5])).sort((p, q) => p[0] - q[0]);
-  if (!pts.length) pts.push([b.front, b.front]);
+  if (!pts.length) pts.push([b.front, b.app.front]);
   pts.push([b.pages, total]);
   const k = Math.min(Math.max(pts.findIndex(p => p[0] > pos), 1), pts.length - 1), [p, q] = [pts[k - 1], pts[k]];
   const [r, s] = pos < p[0] ? [p, pts[pts.length - 1]] : [p, q];   // 첫 기준점보다 앞은 책 전체의 비율로
@@ -80,7 +88,9 @@ function note(b, x) {
 function draw() {
   const on = x => !st.left || !st.known[x.n];
   const pages = [...new Set(BOOKS.flatMap(b => b.notes.filter(on).map(x => pageOf(b, x))))];
-  app.innerHTML = `<header class="top">${BOOKS.map((b, i) => `<h1 class="jp" lang="ja">${esc(b.title)}</h1><form class="at" data-b="${i}"><label for="cur${i}">앱 쪽수</label><input id="cur${i}" name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${totalOf(b)}" aria-label="전체 쪽"><button>찾기</button></form>`).join("")}</header>
+  app.innerHTML = `<header class="top">${BOOKS.map((b, i) => `<h1 class="jp" lang="ja">${esc(b.title)}</h1><form class="at" data-b="${i}">
+      <div><span class="dir">${["세로", "가로"].map((d, h) => `<button type="button" data-h="${h}" aria-pressed="${h === viewOf(b).h}">${d}</button>`).join("")}</span><label for="size${i}">글씨</label><input id="size${i}" name="size" type="number" inputmode="numeric" min="30" max="500" value="${viewOf(b).f}"><span>%</span></div>
+      <div><input name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${knownOf(b) || ""}" placeholder="약 ${guess(b)}" aria-label="전체 쪽"><span>쪽</span><button class="go">찾기</button></div></form>`).join("")}</header>
     <div class="bar"><div><nav class="pages" aria-label="쪽">${pages.map(p => `<button data-p="${p}">${p}</button>`).join("")}</nav>
     <div class="tools"><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것만</button></div></div></div>
     <main>${BOOKS.map(b => pages.map(p => {
@@ -89,15 +99,26 @@ function draw() {
     }).join("")).join("") || '<p class="none">다 외웠어요</p>'}</main>`;
   $$("[data-p]").forEach(b => { b.onclick = () => $("#p" + b.dataset.p).scrollIntoView(); });
   $$("[data-t]").forEach(b => { b.onclick = () => { st[b.dataset.t] = !st[b.dataset.t]; keepPlace(); }; });
-  $$(".at").forEach(f => { f.onsubmit = e => {
-    e.preventDefault();
-    const b = BOOKS[f.dataset.b], total = Math.round(+f.elements.total.value), cur = Math.round(+f.elements.cur.value);
-    if (total > b.front) st.total[b.title] = total;
-    write(STORE, st);
-    draw();
-    const to = cur && $$("section").sort((p, q) => Math.abs(p.id.slice(1) - cur) - Math.abs(q.id.slice(1) - cur))[0];
-    if (to) to.scrollIntoView();
-  }; });
+  $$(".at").forEach(f => {
+    const b = BOOKS[f.dataset.b], el = f.elements;
+    const view = v => { st.view[b.title] = Object.assign({}, viewOf(b), v); write(STORE, st); draw(); };
+    $$("[data-h]", f).forEach(d => { d.onclick = () => view({ h: +d.dataset.h }); });
+    el.size.onchange = () => { const n = Math.round(+el.size.value); if (n >= 30 && n <= 500) view({ f: n }); };
+    el.total.onchange = () => {
+      const n = Math.round(+el.total.value), mine = st.totals[b.title] = st.totals[b.title] || {}, k = keyOf(viewOf(b));
+      n > b.front ? mine[k] = n : delete mine[k];
+      const cur = el.cur.value;
+      write(STORE, st);
+      draw();
+      $(`.at[data-b="${f.dataset.b}"]`).elements.cur.value = cur;
+    };
+    f.onsubmit = e => {
+      e.preventDefault();
+      const cur = Math.round(+el.cur.value);
+      const to = cur && $$("section").sort((p, q) => Math.abs(p.id.slice(1) - cur) - Math.abs(q.id.slice(1) - cur))[0];
+      if (to) to.scrollIntoView();
+    };
+  });
   $$("[data-fix]").forEach(b => { b.onclick = () => {
     const n = b.dataset.fix, k = BOOKS.find(x => x.notes.some(y => y.n === +n)), x = k.notes.find(y => y.n === +n);
     const v = Math.round(+prompt("앱에서는 몇 쪽인가요?", pageOf(k, x)));
