@@ -110,7 +110,32 @@ function syncBox() {
 }
 
 /* ── 화면 ── */
-const sentence = s => esc(s).replace(/\[\[(.*?)\]\]/g, "<mark>$1</mark>").replace(/\{(.*?)\|(.*?)\}/g, "<ruby>$1<rt>$2</rt></ruby>");
+const plain = s => s.replace(/\{(.*?)\|.*?\}/g, "$1").replace(/\[\[|\]\]/g, "");
+// 같은 문장의 여러 항목을 한 문장에 칠한다. 마커한 말의 후리가나는 답이 새지 않게 뺀다
+function sentence(xs) {
+  const text = plain(xs[0].s), at = new Array(text.length).fill(0), ruby = {};
+  xs.forEach(x => {
+    let p = 0, on = 0;
+    x.s.split(/(\[\[|\]\]|\{.*?\|.*?\})/).forEach(t => {
+      if (t === "[[") on = x.n;
+      else if (t === "]]") on = 0;
+      else {
+        const m = t.match(/^\{(.*?)\|(.*?)\}$/), w = m ? m[1] : t;
+        if (m) ruby[p] = [w.length, m[2]];
+        if (on) at.fill(on, p, p + w.length);
+        p += w.length;
+      }
+    });
+  });
+  let h = "", p = 0;
+  while (p < text.length) {
+    const r = ruby[p], n = at[p];
+    if (n) { let q = p; while (at[q] === n) q++; h += `<mark>${esc(text.slice(p, q))}</mark>`; p = q; }
+    else if (r && !at.slice(p, p + r[0]).some(Boolean)) { h += `<ruby>${esc(text.slice(p, p + r[0]))}<rt>${r[1]}</rt></ruby>`; p += r[0]; }
+    else h += esc(text[p++]);
+  }
+  return h;
+}
 const useLine = (use, say) => !use ? "" : `<p class="use">${use === "회화" ? "회화에서도 써요" : use === "글말" ? "글말" : "전문어"}${say ? ` → 회화는 <span class="jp" lang="ja">${esc(say)}</span>` : ""}</p>`;
 const part = ([w, r, m, use, say, tip]) => `<li><b class="jp" lang="ja">${esc(w)}</b>${r === w ? "" : `<span class="jp read" lang="ja">${esc(r)}</span>`}${esc(m)}${useLine(use, say)}<p>${esc(tip)}</p></li>`;
 // 글씨 크기나 가로·세로를 바꾸면 앱의 쪽이 달라진다. 확인된 기준점(fix, 직접 맞춘 쪽)과 책 끝 사이를 비율로 나눠 옮긴다
@@ -144,29 +169,41 @@ function query(x) {
   const more = after.slice(0, Math.max(0, 12 - word.length));
   return before.slice(before.length - Math.max(0, 12 - word.length - more.length)) + word + more;
 }
-function note(b, x) {
+const hidden = (h, label) => (st.hide ? `<button class="show">${label}</button><template>${h}</template>` : h);
+function item(x) {
+  const whole = x.w.length > 30;   // 문장째 마커한 것은 위의 문장이 곧 표제어다
   const ans = `<div class="ans">${x.r === x.w ? "" : `<p class="jp read" lang="ja">${esc(x.r)}</p>`}<p class="mean">${esc(x.m)}</p>${useLine(x.use, x.say)}
-    ${x.ko ? `<p class="ko">${esc(x.ko)}</p>` : ""}<p>${esc(x.note)}</p>${x.parts ? `<ul class="parts">${x.parts.map(part).join("")}</ul>` : ""}</div>`;
-  return `<article data-n="${x.n}"><div class="where"><span>${x.n}번${exact(b) ? ` · ${x.at[1]}째 줄` : ""}</span>${exact(b) ? "" : `<button data-fix="${x.n}">쪽 고치기</button>`}<button data-copy="${esc(query(x))}">검색어 복사</button><button data-known="${x.n}" aria-pressed="${known(x.n)}">외웠어요</button></div>
-    <div><h3 class="jp word${x.w.length > 12 ? " long" : ""}" lang="ja">${esc(x.w)}</h3>${x.w.length > 30 ? "" : `<p class="jp sent" lang="ja">${sentence(x.s)}</p>`}</div>
-    ${st.hide ? `<button class="show">뜻 보기</button><template>${ans}</template>` : ans}</article>`;
+    <p>${esc(x.note)}</p>${x.parts ? `<ul class="parts">${x.parts.map(part).join("")}</ul>` : ""}</div>`;
+  return `<div class="item" data-n="${x.n}"><div class="where"><span>${x.n}번</span><button data-known="${x.n}" aria-pressed="${known(x.n)}">외웠어요</button></div>
+    ${whole ? "" : `<h3 class="jp word${x.w.length > 12 ? " long" : ""}" lang="ja">${esc(x.w)}</h3>`}${hidden(ans, "뜻 보기")}</div>`;
+}
+function group(b, xs) {
+  return `<article><div class="from"><p class="jp sent" lang="ja">${sentence(xs)}</p>${xs[0].ko ? hidden(`<p class="ko">${esc(xs[0].ko)}</p>`, "해석 보기") : ""}
+    <div class="acts">${exact(b) ? `<span>${xs[0].at[1]}째 줄</span>` : ""}<button data-copy="${esc(query(xs[0]))}">검색어 복사</button>${exact(b) ? "" : `<button data-fix="${xs.map(x => x.n)}">쪽 고치기</button>`}</div></div>
+    <div>${xs.map(item).join("")}</div></article>`;
+}
+function groups(list) {
+  const out = [];
+  list.forEach(x => { const g = out[out.length - 1]; g && plain(g[0].s) === plain(x.s) ? g.push(x) : out.push([x]); });
+  return out;
 }
 function draw() {
   const on = x => !st.left || !known(x.n);
   const pages = [...new Set(BOOKS.flatMap(b => b.notes.filter(on).map(x => pageOf(b, x))))];
   app.innerHTML = `<header class="top">${BOOKS.map(b => `<h1 class="jp" lang="ja">${esc(b.title)}</h1>`).join("")}</header>
     <div class="bar"><div><nav class="pages" aria-label="쪽">${pages.map(p => `<button data-p="${p}">${p}</button>`).join("")}</nav>
-    <div class="tools"><button id="menu" aria-expanded="${menu}">메뉴</button><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것만</button></div>
+    <div class="tools"><button id="menu" aria-expanded="${menu}">메뉴</button><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것 <b id="rest"></b></button></div>
     <div class="menu"${menu ? "" : " hidden"}>${BOOKS.map((b, i) => `<form class="at" data-b="${i}">
       <div><span class="dir">${["세로", "가로"].map((d, h) => `<button type="button" data-h="${h}" aria-pressed="${h === viewOf(b).h}">${d}</button>`).join("")}</span><label for="size${i}">글씨</label><input id="size${i}" name="size" type="number" inputmode="numeric" min="30" max="500" value="${viewOf(b).f}"><span>%</span></div>
       <div><input name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${knownOf(b) || ""}" placeholder="약 ${guess(b)}" aria-label="전체 쪽"><span>쪽</span><button class="go">찾기</button></div></form>`).join("")}<button id="sync"></button></div></div></div>
     <main>${BOOKS.map(b => pages.map(p => {
       const list = b.notes.filter(x => pageOf(b, x) === p && on(x));
-      return list.length ? `<section id="p${p}"><h2>${exact(b) ? "" : "약 "}${p}쪽</h2>${list.map(x => note(b, x)).join("")}</section>` : "";
+      return list.length ? `<section id="p${p}"><h2>${exact(b) ? "" : "약 "}${p}쪽</h2>${groups(list).map(g => group(b, g)).join("")}</section>` : "";
     }).join("")).join("") || '<p class="none">다 외웠어요</p>'}</main>`;
   $("#menu").onclick = () => showMenu(!menu);
   $("#sync").onclick = syncBox;
   Sync.show();
+  rest();
   $$("[data-p]").forEach(b => { b.onclick = () => $("#p" + b.dataset.p).scrollIntoView(); });
   $$("[data-t]").forEach(b => { b.onclick = () => { st[b.dataset.t] = !st[b.dataset.t]; keepPlace(); }; });
   $$(".at").forEach(f => {
@@ -190,11 +227,11 @@ function draw() {
     };
   });
   $$("[data-fix]").forEach(b => { b.onclick = () => {
-    const n = b.dataset.fix, k = BOOKS.find(x => x.notes.some(y => y.n === +n)), x = k.notes.find(y => y.n === +n);
+    const ns = b.dataset.fix.split(",").map(Number), k = BOOKS.find(x => x.notes.some(y => y.n === ns[0])), x = k.notes.find(y => y.n === ns[0]);
     const v = Math.round(+prompt("앱에서는 몇 쪽인가요?", pageOf(k, x)));
     if (!(v > 0 && v <= totalOf(k))) return;
-    const mine = st.fix[k.title] = st.fix[k.title] || {};
-    (mine[totalOf(k)] = mine[totalOf(k)] || {})[n] = v;
+    const mine = st.fix[k.title] = st.fix[k.title] || {}, to = mine[totalOf(k)] = mine[totalOf(k)] || {};
+    ns.forEach(n => { to[n] = v; });
     keepPlace();
   }; });
   $$("[data-copy]").forEach(b => { b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => {
@@ -207,10 +244,12 @@ function draw() {
     if (st.left) return keepPlace();
     write(STORE, st);
     b.setAttribute("aria-pressed", known(n));
+    rest();
   }; });
   $$(".show").forEach(b => { b.onclick = () => { const t = b.nextElementSibling; b.replaceWith(t.content); t.remove(); }; });
   here();
 }
+const rest = () => { $("#rest").textContent = BOOKS.reduce((n, b) => n + b.notes.filter(x => !known(x.n)).length, 0); };
 function showMenu(on) {
   menu = on;
   $(".menu").hidden = !on;
@@ -218,7 +257,7 @@ function showMenu(on) {
 }
 // 가리기나 거르기를 눌러도 보던 항목이 화면의 같은 자리에 남게 한다
 function keepPlace() {
-  const all = $$("article"), bar = $(".bar").getBoundingClientRect().bottom, topOf = a => a.getBoundingClientRect().top;
+  const all = $$(".item"), bar = $(".bar").getBoundingClientRect().bottom, topOf = a => a.getBoundingClientRect().top;
   let at = all.findIndex(a => topOf(a) > bar - 20 && topOf(a) < innerHeight * .6);
   if (at < 0) at = all.findIndex(a => a.getBoundingClientRect().bottom > bar);
   const top = at < 0 ? 0 : Math.max(bar, topOf(all[at])), order = all.slice(Math.max(at, 0)).map(a => a.dataset.n);
@@ -227,6 +266,19 @@ function keepPlace() {
   const el = scrollY > 0 && order.map(n => $(`[data-n="${n}"]`)).find(Boolean);
   if (el) scrollBy(0, el.getBoundingClientRect().top - top);
 }
+// 보던 항목과 화면에서의 위치를 적어 두었다가, 다음에 열 때 거기서 시작한다
+function mark() {
+  if (!BOOKS) return;
+  const bar = $(".bar").getBoundingClientRect().bottom, x = $$(".item").find(e => e.getBoundingClientRect().bottom > bar + 40);
+  st.last = scrollY > 0 && x ? [x.dataset.n, Math.round(x.getBoundingClientRect().top)] : null;
+  write(STORE, st);
+}
+function resume() {
+  const el = st.last && $(`[data-n="${st.last[0]}"]`);
+  if (el) scrollBy(0, el.getBoundingClientRect().top - st.last[1]);
+}
+addEventListener("pagehide", mark);
+document.addEventListener("visibilitychange", () => { if (document.hidden) mark(); });
 function here() {
   const all = $$("section"), end = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
   const cur = end ? all[all.length - 1] : all.filter(s => s.getBoundingClientRect().top < $(".bar").getBoundingClientRect().bottom + 45).pop() || all[0], id = cur && cur.id.slice(1);
@@ -252,7 +304,14 @@ document.addEventListener("visibilitychange", wake);
 setInterval(refresh, 60000);
 
 /* ── 시작 ── */
-const begin = () => { draw(); Sync.start(); };
+const begin = () => {
+  draw();
+  resume();
+  const y = scrollY;
+  document.fonts.ready.then(() => { if (Math.abs(scrollY - y) < 5) resume(); });   // 글꼴이 오면 높이가 달라진다. 이미 움직였으면 그대로 둔다
+  Sync.start();
+};
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 if (navigator.serviceWorker) navigator.serviceWorker.register("sw.js");
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 const saved = [read(LOGIN, null), read(KANKEN, null)].find(x => x && Date.now() - x.t < KEEP);   // 칸켄을 연 기기면 그 열쇠로 연다
