@@ -18,7 +18,8 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outl
 .top, main { max-width: 980px; margin: 0 auto; padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); }
 .top { padding-top: calc(22px + env(safe-area-inset-top)); padding-bottom: 14px; }
 .top h1 { font-size: 27px; font-weight: 700; line-height: 1.35; }
-.at { display: grid; gap: 8px; margin-top: 12px; }
+.menu { flex-basis: 100%; padding: 4px 0 2px; }
+.at { display: grid; gap: 8px; }
 .at div { display: flex; align-items: center; gap: 8px; }
 .at input { width: 84px; min-height: 44px; padding: 0 10px; border: 1px solid var(--ink); border-radius: 4px; background: #fff; font-weight: 600; }
 .at button { min-height: 44px; padding: 0 16px; }
@@ -37,12 +38,12 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outl
 .b:disabled { opacity: .5; }
 .bar { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--ink); padding-top: env(safe-area-inset-top); }
 .bar > div { max-width: 980px; margin: 0 auto; padding: 8px 18px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; justify-content: space-between; }
-.pages { display: flex; overflow-x: auto; scrollbar-width: none; gap: 2px; margin-left: -10px; }
+.pages { display: flex; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; gap: 2px; margin-left: -10px; }
 .pages button { flex: none; min-width: 46px; min-height: 44px; font-size: 19px; font-weight: 600; color: var(--mute); }
 .pages [aria-current=true] { color: var(--ink); box-shadow: inset 0 -4px var(--mark); }
 .tools { display: flex; gap: 8px; }
 .tools button { min-height: 44px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 4px; }
-.tools [aria-pressed=true] { background: var(--ink); color: #fff; }
+.tools [aria-pressed=true], .tools [aria-expanded=true] { background: var(--ink); color: #fff; }
 
 section { scroll-margin-top: var(--bar); padding-top: 30px; }
 section > h2 { color: var(--blue); font-size: 24px; font-weight: 600; line-height: 1.3; }

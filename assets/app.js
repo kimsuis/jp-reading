@@ -14,7 +14,7 @@ const st = Object.assign({ known: {}, hide: false, left: false, totals: {}, view
 // known: 번호 → { v: 외웠는지, t: 누른 시각 }. 시각이 있어야 다른 기기의 기록과 합칠 때 나중 것을 고른다
 Object.keys(st.known).forEach(n => { if (st.known[n] === 1) st.known[n] = { v: 1, t: Date.now() }; });
 const known = n => !!(st.known[n] && st.known[n].v);
-let BOOKS = null, ver = "", seen = null;
+let BOOKS = null, ver = "", seen = null, menu = false;
 
 /* ── 잠금 해제 ── */
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -154,15 +154,17 @@ function note(b, x) {
 function draw() {
   const on = x => !st.left || !known(x.n);
   const pages = [...new Set(BOOKS.flatMap(b => b.notes.filter(on).map(x => pageOf(b, x))))];
-  app.innerHTML = `<header class="top">${BOOKS.map((b, i) => `<h1 class="jp" lang="ja">${esc(b.title)}</h1><form class="at" data-b="${i}">
-      <div><span class="dir">${["세로", "가로"].map((d, h) => `<button type="button" data-h="${h}" aria-pressed="${h === viewOf(b).h}">${d}</button>`).join("")}</span><label for="size${i}">글씨</label><input id="size${i}" name="size" type="number" inputmode="numeric" min="30" max="500" value="${viewOf(b).f}"><span>%</span></div>
-      <div><input name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${knownOf(b) || ""}" placeholder="약 ${guess(b)}" aria-label="전체 쪽"><span>쪽</span><button class="go">찾기</button></div></form>`).join("")}<button id="sync"></button></header>
+  app.innerHTML = `<header class="top">${BOOKS.map(b => `<h1 class="jp" lang="ja">${esc(b.title)}</h1>`).join("")}</header>
     <div class="bar"><div><nav class="pages" aria-label="쪽">${pages.map(p => `<button data-p="${p}">${p}</button>`).join("")}</nav>
-    <div class="tools"><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것만</button></div></div></div>
+    <div class="tools"><button id="menu" aria-expanded="${menu}">메뉴</button><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것만</button></div>
+    <div class="menu"${menu ? "" : " hidden"}>${BOOKS.map((b, i) => `<form class="at" data-b="${i}">
+      <div><span class="dir">${["세로", "가로"].map((d, h) => `<button type="button" data-h="${h}" aria-pressed="${h === viewOf(b).h}">${d}</button>`).join("")}</span><label for="size${i}">글씨</label><input id="size${i}" name="size" type="number" inputmode="numeric" min="30" max="500" value="${viewOf(b).f}"><span>%</span></div>
+      <div><input name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${knownOf(b) || ""}" placeholder="약 ${guess(b)}" aria-label="전체 쪽"><span>쪽</span><button class="go">찾기</button></div></form>`).join("")}<button id="sync"></button></div></div></div>
     <main>${BOOKS.map(b => pages.map(p => {
       const list = b.notes.filter(x => pageOf(b, x) === p && on(x));
       return list.length ? `<section id="p${p}"><h2>${exact(b) ? "" : "약 "}${p}쪽</h2>${list.map(x => note(b, x)).join("")}</section>` : "";
     }).join("")).join("") || '<p class="none">다 외웠어요</p>'}</main>`;
+  $("#menu").onclick = () => showMenu(!menu);
   $("#sync").onclick = syncBox;
   Sync.show();
   $$("[data-p]").forEach(b => { b.onclick = () => $("#p" + b.dataset.p).scrollIntoView(); });
@@ -184,7 +186,7 @@ function draw() {
       e.preventDefault();
       const cur = Math.round(+el.cur.value);
       const to = cur && $$("section").sort((p, q) => Math.abs(p.id.slice(1) - cur) - Math.abs(q.id.slice(1) - cur))[0];
-      if (to) to.scrollIntoView();
+      if (to) { showMenu(false); to.scrollIntoView(); }
     };
   });
   $$("[data-fix]").forEach(b => { b.onclick = () => {
@@ -209,6 +211,11 @@ function draw() {
   $$(".show").forEach(b => { b.onclick = () => { const t = b.nextElementSibling; b.replaceWith(t.content); t.remove(); }; });
   here();
 }
+function showMenu(on) {
+  menu = on;
+  $(".menu").hidden = !on;
+  $("#menu").setAttribute("aria-expanded", on);
+}
 // 가리기나 거르기를 눌러도 보던 항목이 화면의 같은 자리에 남게 한다
 function keepPlace() {
   const all = $$("article"), bar = $(".bar").getBoundingClientRect().bottom, topOf = a => a.getBoundingClientRect().top;
@@ -222,7 +229,7 @@ function keepPlace() {
 }
 function here() {
   const all = $$("section"), end = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
-  const cur = end ? all[all.length - 1] : all.filter(s => s.getBoundingClientRect().top < 160).pop() || all[0], id = cur && cur.id.slice(1);
+  const cur = end ? all[all.length - 1] : all.filter(s => s.getBoundingClientRect().top < $(".bar").getBoundingClientRect().bottom + 45).pop() || all[0], id = cur && cur.id.slice(1);
   $$("[data-p]").forEach(b => b.setAttribute("aria-current", b.dataset.p === id));
   if (id && id !== seen) { const b = $(`[data-p="${id}"]`), nav = $(".pages"); nav.scrollLeft = b.offsetLeft - nav.offsetLeft - nav.clientWidth / 2; }
   seen = id;
