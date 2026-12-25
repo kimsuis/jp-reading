@@ -25,6 +25,16 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outl
 .at .go { background: var(--ink); color: #fff; border-radius: 4px; font-weight: 600; }
 .dir { display: flex; border: 1px solid var(--ink); border-radius: 4px; overflow: hidden; margin-right: 8px; }
 .dir [aria-pressed=true] { background: var(--ink); color: #fff; }
+#sync { margin-top: 10px; min-height: 44px; text-decoration: underline; text-underline-offset: 4px; }
+#pop { margin: auto; width: min(360px, 92vw); padding: 22px; border: 1px solid var(--ink); border-radius: 4px; background: #fff; color: var(--ink); }
+#pop[open] { display: grid; gap: 14px; }
+#pop::backdrop { background: #0007; }
+#pop h2 { font-size: 21px; }
+#pop a { color: var(--blue); }
+#pop input { width: 100%; min-height: 48px; padding: 0 12px; border: 1px solid var(--ink); border-radius: 4px; }
+.b { min-height: 48px; border: 1px solid var(--ink); border-radius: 4px; font-weight: 600; }
+.b.k { background: var(--ink); color: #fff; }
+.b:disabled { opacity: .5; }
 .bar { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--ink); padding-top: env(safe-area-inset-top); }
 .bar > div { max-width: 980px; margin: 0 auto; padding: 8px 18px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; justify-content: space-between; }
 .pages { display: flex; overflow-x: auto; scrollbar-width: none; gap: 2px; margin-left: -10px; }

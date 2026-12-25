@@ -11,10 +11,14 @@ const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; 
 const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const app = $("#app");
 const st = Object.assign({ known: {}, hide: false, left: false, totals: {}, view: {}, fix: {} }, read(STORE, {}));
-let BOOKS = null, seen = null;
+// known: 번호 → { v: 외웠는지, t: 누른 시각 }. 시각이 있어야 다른 기기의 기록과 합칠 때 나중 것을 고른다
+Object.keys(st.known).forEach(n => { if (st.known[n] === 1) st.known[n] = { v: 1, t: Date.now() }; });
+const known = n => !!(st.known[n] && st.known[n].v);
+let BOOKS = null, ver = "", seen = null;
 
 /* ── 잠금 해제 ── */
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 async function unlock(pass, kept) {
   const meta = await (await fetch("data/meta.json", { cache: "no-cache" })).json();
   const buf = new Uint8Array(await (await fetch("data/notes.bin?v=" + meta.v)).arrayBuffer());
@@ -28,6 +32,7 @@ async function unlock(pass, kept) {
   try { plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12)); }
   catch (e) { write(LOGIN, null); throw new Error(kept ? "" : "비밀번호가 맞지 않아요"); }
   write(LOGIN, { k: btoa(String.fromCharCode(...raw)), t: Date.now() });
+  ver = hex(await crypto.subtle.digest("SHA-256", buf)).slice(0, 12);   // 저장본으로 열렸을 수 있어 실제 받은 파일로 잰다
   BOOKS = JSON.parse(await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("deflate"))).text());
 }
 function lock(msg) {
@@ -38,8 +43,69 @@ function lock(msg) {
     e.preventDefault();
     const b = $("button");
     b.disabled = true;
-    try { await unlock($("input").value.trim()); draw(); }
+    try { await unlock($("input").value.trim()); begin(); }
     catch (x) { $("[role=alert]").textContent = x.message; b.disabled = false; }
+  };
+}
+
+/* ── 외운 기록 백업 (내 GitHub 비밀 gist) ── */
+const Sync = (() => {
+  const FILE = "read-progress.json", KEY = "read:sync";
+  let conf = read(KEY, null), timer = null, busy = false, dirty = false, err = "";
+  const api = (path, method, body) => fetch("https://api.github.com" + path, {
+    method: method || "GET", cache: "no-store", body: body ? JSON.stringify(body) : undefined,
+    headers: { Authorization: "Bearer " + conf.token, Accept: "application/vnd.github+json" }
+  }).then(r => { if (!r.ok) throw new Error(r.status === 401 ? "토큰이 맞지 않아요" : "GitHub 응답 " + r.status); return r.json(); });
+  const dump = () => JSON.stringify({ known: st.known });
+  const on = () => !!(conf && conf.gist);
+  const show = () => { const b = $("#sync"); if (b) b.textContent = !on() ? "외운 기록 백업 켜기" : err ? "백업 안 됨" : dirty || busy ? "백업 대기 중" : "외운 기록 백업됨"; };
+  async function now() {
+    if (!on() || busy) return;
+    if (!navigator.onLine) return show();
+    busy = true; dirty = false;
+    try {
+      const f = (await api("/gists/" + conf.gist)).files[FILE], remote = f ? f.content : "", before = dump();
+      if (remote) Object.entries(JSON.parse(remote).known || {}).forEach(([n, v]) => { if (!st.known[n] || v.t > st.known[n].t) st.known[n] = v; });
+      write(STORE, st);
+      if (dump() !== remote) await api("/gists/" + conf.gist, "PATCH", { files: { [FILE]: { content: dump() } } });
+      err = "";
+      if (dump() !== before && BOOKS) keepPlace();
+    } catch (e) { dirty = true; err = navigator.onLine && !(e instanceof TypeError) ? e.message : ""; }
+    busy = false;
+    show();
+    if (dirty && !err) later(30000);
+  }
+  function later(ms) { clearTimeout(timer); timer = setTimeout(now, ms); }
+  async function connect(token) {
+    conf = { token: token.trim() };
+    try {
+      const hit = (await api("/gists?per_page=100")).find(g => g.files[FILE]);
+      conf.gist = hit ? hit.id : (await api("/gists", "POST", { description: "원서 읽기 기록", public: false, files: { [FILE]: { content: dump() } } })).id;
+      write(KEY, conf);
+    } catch (e) { conf = null; throw e; }
+    await now();
+  }
+  return {
+    now, connect, on, show, err: () => err,
+    changed() { if (on()) { dirty = true; show(); later(1500); } },
+    off() { conf = { off: 1 }; err = ""; write(KEY, conf); show(); },
+    // 같은 주소의 칸켄이나 OX퀴즈에서 이미 켠 토큰이 있으면 그대로 쓴다
+    start() { const s = read("kk2:sync", null) || read("mox:sync", null); return !conf && s && s.token ? connect(s.token).then(show, () => {}) : now(); }
+  };
+})();
+function syncBox() {
+  const pop = $("#pop"), close = () => pop.close();
+  pop.innerHTML = Sync.on()
+    ? `<h2>외운 기록 백업</h2><p>${Sync.err() ? esc(Sync.err()) : "켜져 있어요"}</p><button class="b" id="off">이 기기에서 끄기</button><button class="b k" id="close">닫기</button>`
+    : `<h2>외운 기록 백업</h2><a href="https://github.com/settings/tokens/new?scopes=gist&description=study-sync" target="_blank" rel="noopener">GitHub에서 토큰 만들기</a>
+      <input type="password" id="tok" placeholder="토큰 붙여넣기" aria-label="GitHub 토큰" autocomplete="off"><p role="alert"></p><button class="b k" id="on">켜기</button><button class="b" id="close">닫기</button>`;
+  pop.showModal();
+  $("#close").onclick = close;
+  if (Sync.on()) $("#off").onclick = () => { Sync.off(); close(); };
+  else $("#on").onclick = () => {
+    const b = $("#on");
+    b.disabled = true;
+    Sync.connect($("#tok").value).then(() => { Sync.show(); close(); }, e => { $("[role=alert]", pop).textContent = e instanceof TypeError ? "인터넷 연결을 확인해 주세요" : e.message; b.disabled = false; });
   };
 }
 
@@ -81,22 +147,24 @@ function query(x) {
 function note(b, x) {
   const ans = `<div class="ans">${x.r === x.w ? "" : `<p class="jp read" lang="ja">${esc(x.r)}</p>`}<p class="mean">${esc(x.m)}</p>${useLine(x.use, x.say)}
     ${x.ko ? `<p class="ko">${esc(x.ko)}</p>` : ""}<p>${esc(x.note)}</p>${x.parts ? `<ul class="parts">${x.parts.map(part).join("")}</ul>` : ""}</div>`;
-  return `<article data-n="${x.n}"><div class="where"><span>${x.n}번${exact(b) ? ` · ${x.at[1]}째 줄` : ""}</span>${exact(b) ? "" : `<button data-fix="${x.n}">쪽 고치기</button>`}<button data-copy="${esc(query(x))}">검색어 복사</button><button data-known="${x.n}" aria-pressed="${!!st.known[x.n]}">외웠어요</button></div>
+  return `<article data-n="${x.n}"><div class="where"><span>${x.n}번${exact(b) ? ` · ${x.at[1]}째 줄` : ""}</span>${exact(b) ? "" : `<button data-fix="${x.n}">쪽 고치기</button>`}<button data-copy="${esc(query(x))}">검색어 복사</button><button data-known="${x.n}" aria-pressed="${known(x.n)}">외웠어요</button></div>
     <div><h3 class="jp word${x.w.length > 12 ? " long" : ""}" lang="ja">${esc(x.w)}</h3>${x.w.length > 30 ? "" : `<p class="jp sent" lang="ja">${sentence(x.s)}</p>`}</div>
     ${st.hide ? `<button class="show">뜻 보기</button><template>${ans}</template>` : ans}</article>`;
 }
 function draw() {
-  const on = x => !st.left || !st.known[x.n];
+  const on = x => !st.left || !known(x.n);
   const pages = [...new Set(BOOKS.flatMap(b => b.notes.filter(on).map(x => pageOf(b, x))))];
   app.innerHTML = `<header class="top">${BOOKS.map((b, i) => `<h1 class="jp" lang="ja">${esc(b.title)}</h1><form class="at" data-b="${i}">
       <div><span class="dir">${["세로", "가로"].map((d, h) => `<button type="button" data-h="${h}" aria-pressed="${h === viewOf(b).h}">${d}</button>`).join("")}</span><label for="size${i}">글씨</label><input id="size${i}" name="size" type="number" inputmode="numeric" min="30" max="500" value="${viewOf(b).f}"><span>%</span></div>
-      <div><input name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${knownOf(b) || ""}" placeholder="약 ${guess(b)}" aria-label="전체 쪽"><span>쪽</span><button class="go">찾기</button></div></form>`).join("")}</header>
+      <div><input name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${knownOf(b) || ""}" placeholder="약 ${guess(b)}" aria-label="전체 쪽"><span>쪽</span><button class="go">찾기</button></div></form>`).join("")}<button id="sync"></button></header>
     <div class="bar"><div><nav class="pages" aria-label="쪽">${pages.map(p => `<button data-p="${p}">${p}</button>`).join("")}</nav>
     <div class="tools"><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것만</button></div></div></div>
     <main>${BOOKS.map(b => pages.map(p => {
       const list = b.notes.filter(x => pageOf(b, x) === p && on(x));
       return list.length ? `<section id="p${p}"><h2>${exact(b) ? "" : "약 "}${p}쪽</h2>${list.map(x => note(b, x)).join("")}</section>` : "";
     }).join("")).join("") || '<p class="none">다 외웠어요</p>'}</main>`;
+  $("#sync").onclick = syncBox;
+  Sync.show();
   $$("[data-p]").forEach(b => { b.onclick = () => $("#p" + b.dataset.p).scrollIntoView(); });
   $$("[data-t]").forEach(b => { b.onclick = () => { st[b.dataset.t] = !st[b.dataset.t]; keepPlace(); }; });
   $$(".at").forEach(f => {
@@ -132,10 +200,11 @@ function draw() {
   }); });
   $$("[data-known]").forEach(b => { b.onclick = () => {
     const n = b.dataset.known;
-    st.known[n] ? delete st.known[n] : st.known[n] = 1;
+    st.known[n] = { v: known(n) ? 0 : 1, t: Date.now() };
+    Sync.changed();
     if (st.left) return keepPlace();
     write(STORE, st);
-    b.setAttribute("aria-pressed", !!st.known[n]);
+    b.setAttribute("aria-pressed", known(n));
   }; });
   $$(".show").forEach(b => { b.onclick = () => { const t = b.nextElementSibling; b.replaceWith(t.content); t.remove(); }; });
   here();
@@ -160,11 +229,27 @@ function here() {
 }
 addEventListener("scroll", () => { if (BOOKS) here(); }, { passive: true });
 
+/* ── 새 해설 ── 인터넷이 다시 되거나, 화면으로 돌아오거나, 켜 둔 채 1분이 지날 때마다 확인한다 */
+async function refresh() {
+  if (!BOOKS || !navigator.onLine || document.hidden || $("#pop").open || document.activeElement.tagName === "INPUT") return;
+  try {
+    const meta = await (await fetch("data/meta.json", { cache: "no-cache" })).json(), old = ver;
+    if (meta.v === old) return;
+    await unlock("", read(LOGIN, {}).k);
+    if (ver !== old) keepPlace();
+  } catch (e) {}
+}
+const wake = () => { if (BOOKS && !document.hidden) { refresh(); Sync.now(); } };
+addEventListener("online", wake);
+document.addEventListener("visibilitychange", wake);
+setInterval(refresh, 60000);
+
 /* ── 시작 ── */
+const begin = () => { draw(); Sync.start(); };
 if (navigator.serviceWorker) navigator.serviceWorker.register("sw.js");
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 const saved = [read(LOGIN, null), read(KANKEN, null)].find(x => x && Date.now() - x.t < KEEP);   // 칸켄을 연 기기면 그 열쇠로 연다
 if (!window.crypto || !crypto.subtle || !window.DecompressionStream) lock("이 브라우저에서는 열 수 없어요. 최신 Safari나 Chrome을 써 주세요.");
 else if (!saved) lock("");
-else unlock("", saved.k).then(draw, e => lock(e.message));
+else unlock("", saved.k).then(begin, e => lock(e.message));
 })();
