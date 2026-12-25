@@ -36,13 +36,24 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outl
 .b { min-height: 48px; border: 1px solid var(--ink); border-radius: 4px; font-weight: 600; }
 .b.k { background: var(--ink); color: #fff; }
 .b:disabled { opacity: .5; }
+#quiz { width: 100vw; max-width: none; height: 100dvh; max-height: none; border: 0; background: #fff; color: var(--ink); padding: calc(10px + env(safe-area-inset-top)) 18px calc(18px + env(safe-area-inset-bottom)); }
+#quiz[open] { display: grid; grid-template-rows: auto 1fr auto; justify-content: center; grid-template-columns: minmax(0, 620px); }
+.head { display: flex; justify-content: space-between; align-items: center; }
+.head button { min-height: 44px; padding-left: 20px; }
+.card { overflow-y: auto; padding: 14px 0; }
+.card .word { margin-top: 14px; }
+.card .ko { margin-top: 12px; }
+.end { display: grid; place-items: center; font-size: 26px; font-weight: 600; }
+.foot { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+.foot .b { min-height: 60px; }
 .bar { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--ink); padding-top: env(safe-area-inset-top); }
 .bar > div { max-width: 980px; margin: 0 auto; padding: 8px 18px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; justify-content: space-between; }
 .pages { display: flex; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; gap: 2px; margin-left: -10px; }
 .pages button { flex: none; min-width: 46px; min-height: 44px; font-size: 19px; font-weight: 600; color: var(--mute); }
 .pages [aria-current=true] { color: var(--ink); box-shadow: inset 0 -4px var(--mark); }
-.tools { display: flex; gap: 8px; }
-.tools button { min-height: 44px; padding: 0 14px; border: 1px solid var(--ink); border-radius: 4px; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.tools #again { background: var(--mark); }
+.tools button { min-height: 44px; padding: 0 10px; border: 1px solid var(--ink); border-radius: 4px; }
 .tools [aria-pressed=true], .tools [aria-expanded=true] { background: var(--ink); color: #fff; }
 
 section { scroll-margin-top: var(--bar); padding-top: 30px; }

@@ -11,9 +11,12 @@ const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; 
 const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const app = $("#app");
 const st = Object.assign({ known: {}, hide: false, left: false, totals: {}, view: {}, fix: {} }, read(STORE, {}));
-// known: 번호 → { v: 외웠는지, t: 누른 시각 }. 시각이 있어야 다른 기기의 기록과 합칠 때 나중 것을 고른다
+// known: 번호 → { v: 외웠는지, t: 누른 시각, iv: 복습 간격(일), d: 다시 물어볼 날 }. 시각이 있어야 다른 기기의 기록과 합칠 때 나중 것을 고른다
 Object.keys(st.known).forEach(n => { if (st.known[n] === 1) st.known[n] = { v: 1, t: Date.now() }; });
 const known = n => !!(st.known[n] && st.known[n].v);
+const dayOf = t => Math.floor((t - new Date(t).getTimezoneOffset() * 60000) / 86400000);
+const learn = (n, iv) => { st.known[n] = { v: 1, t: Date.now(), iv, d: dayOf(Date.now()) + iv }; };
+const dueOf = n => (st.known[n].d == null ? dayOf(st.known[n].t) + 1 : st.known[n].d);
 let BOOKS = null, ver = "", seen = null, menu = false;
 
 /* ── 잠금 해제 ── */
@@ -69,7 +72,7 @@ const Sync = (() => {
       write(STORE, st);
       if (dump() !== remote) await api("/gists/" + conf.gist, "PATCH", { files: { [FILE]: { content: dump() } } });
       err = "";
-      if (dump() !== before && BOOKS) keepPlace();
+      if (dump() !== before && BOOKS && !$("#quiz").open) keepPlace();
     } catch (e) { dirty = true; err = navigator.onLine && !(e instanceof TypeError) ? e.message : ""; }
     busy = false;
     show();
@@ -170,13 +173,12 @@ function query(x) {
   return before.slice(before.length - Math.max(0, 12 - word.length - more.length)) + word + more;
 }
 const hidden = (h, label) => (st.hide ? `<button class="show">${label}</button><template>${h}</template>` : h);
-function item(x) {
-  const whole = x.w.length > 30;   // 문장째 마커한 것은 위의 문장이 곧 표제어다
-  const ans = `<div class="ans">${x.r === x.w ? "" : `<p class="jp read" lang="ja">${esc(x.r)}</p>`}<p class="mean">${esc(x.m)}</p>${useLine(x.use, x.say)}
+const answer = x => `<div class="ans">${x.r === x.w ? "" : `<p class="jp read" lang="ja">${esc(x.r)}</p>`}<p class="mean">${esc(x.m)}</p>${useLine(x.use, x.say)}
     <p>${esc(x.note)}</p>${x.parts ? `<ul class="parts">${x.parts.map(part).join("")}</ul>` : ""}</div>`;
-  return `<div class="item" data-n="${x.n}"><div class="where"><span>${x.n}번</span><button data-known="${x.n}" aria-pressed="${known(x.n)}">외웠어요</button></div>
-    ${whole ? "" : `<h3 class="jp word${x.w.length > 12 ? " long" : ""}" lang="ja">${esc(x.w)}</h3>`}${hidden(ans, "뜻 보기")}</div>`;
-}
+// 문장째 마커한 것은 위의 문장이 곧 표제어다
+const word = x => (x.w.length > 30 ? "" : `<h3 class="jp word${x.w.length > 12 ? " long" : ""}" lang="ja">${esc(x.w)}</h3>`);
+const item = x => `<div class="item" data-n="${x.n}"><div class="where"><span>${x.n}번</span><button data-known="${x.n}" aria-pressed="${known(x.n)}">외웠어요</button></div>
+    ${word(x)}${hidden(answer(x), "뜻 보기")}</div>`;
 function group(b, xs) {
   return `<article><div class="from"><p class="jp sent" lang="ja">${sentence(xs)}</p>${xs[0].ko ? hidden(`<p class="ko">${esc(xs[0].ko)}</p>`, "해석 보기") : ""}
     <div class="acts">${exact(b) ? `<span>${xs[0].at[1]}째 줄</span>` : ""}<button data-copy="${esc(query(xs[0]))}">검색어 복사</button>${exact(b) ? "" : `<button data-fix="${xs.map(x => x.n)}">쪽 고치기</button>`}</div></div>
@@ -192,7 +194,7 @@ function draw() {
   const pages = [...new Set(BOOKS.flatMap(b => b.notes.filter(on).map(x => pageOf(b, x))))];
   app.innerHTML = `<header class="top">${BOOKS.map(b => `<h1 class="jp" lang="ja">${esc(b.title)}</h1>`).join("")}</header>
     <div class="bar"><div><nav class="pages" aria-label="쪽">${pages.map(p => `<button data-p="${p}">${p}</button>`).join("")}</nav>
-    <div class="tools"><button id="menu" aria-expanded="${menu}">메뉴</button><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것 <b id="rest"></b></button></div>
+    <div class="tools"><button id="menu" aria-expanded="${menu}">메뉴</button><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것 <b id="rest"></b></button><button id="again" hidden></button></div>
     <div class="menu"${menu ? "" : " hidden"}>${BOOKS.map((b, i) => `<form class="at" data-b="${i}">
       <div><span class="dir">${["세로", "가로"].map((d, h) => `<button type="button" data-h="${h}" aria-pressed="${h === viewOf(b).h}">${d}</button>`).join("")}</span><label for="size${i}">글씨</label><input id="size${i}" name="size" type="number" inputmode="numeric" min="30" max="500" value="${viewOf(b).f}"><span>%</span></div>
       <div><input name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${knownOf(b) || ""}" placeholder="약 ${guess(b)}" aria-label="전체 쪽"><span>쪽</span><button class="go">찾기</button></div></form>`).join("")}<button id="sync"></button></div></div></div>
@@ -200,6 +202,7 @@ function draw() {
       const list = b.notes.filter(x => pageOf(b, x) === p && on(x));
       return list.length ? `<section id="p${p}"><h2>${exact(b) ? "" : "약 "}${p}쪽</h2>${groups(list).map(g => group(b, g)).join("")}</section>` : "";
     }).join("")).join("") || '<p class="none">다 외웠어요</p>'}</main>`;
+  $("#again").onclick = review;
   $("#menu").onclick = () => showMenu(!menu);
   $("#sync").onclick = syncBox;
   Sync.show();
@@ -239,7 +242,7 @@ function draw() {
   }); });
   $$("[data-known]").forEach(b => { b.onclick = () => {
     const n = b.dataset.known;
-    st.known[n] = { v: known(n) ? 0 : 1, t: Date.now() };
+    known(n) ? st.known[n] = { v: 0, t: Date.now() } : learn(n, 1);
     Sync.changed();
     if (st.left) return keepPlace();
     write(STORE, st);
@@ -249,7 +252,45 @@ function draw() {
   $$(".show").forEach(b => { b.onclick = () => { const t = b.nextElementSibling; b.replaceWith(t.content); t.remove(); }; });
   here();
 }
-const rest = () => { $("#rest").textContent = BOOKS.reduce((n, b) => n + b.notes.filter(x => !known(x.n)).length, 0); };
+const notes = () => BOOKS.flatMap(b => b.notes);
+const due = () => notes().filter(x => known(x.n) && dueOf(x.n) <= dayOf(Date.now())).sort((x, y) => dueOf(x.n) - dueOf(y.n));
+function rest() {
+  const n = due().length, b = $("#again");
+  $("#rest").textContent = notes().filter(x => !known(x.n)).length;
+  b.hidden = !n;
+  b.innerHTML = `복습 <b>${n}</b>`;
+}
+// 복습: 기억나면 간격을 1 → 3 → 7 → 15일로 늘리고, 잊었으면 1일로 돌린 뒤 이번 복습 끝에 한 번 더 묻는다
+function review() {
+  const box = $("#quiz"), queue = due(), missed = {};
+  const next = iv => (iv < 3 ? 3 : iv < 7 ? 7 : Math.min(180, Math.round(iv * 2.2)));
+  function ask() {
+    const x = queue[0];
+    box.innerHTML = `<div class="head"><span>${x ? `복습 <b>${queue.length}</b>` : ""}</span><button id="quit">닫기</button></div>` + (x
+      ? `<div class="card"><p class="jp sent" lang="ja">${sentence([x])}</p>${word(x)}<div id="ans" hidden>${answer(x)}${x.ko ? `<p class="ko">${esc(x.ko)}</p>` : ""}</div></div>
+        <div class="foot"><button class="b k" id="see">뜻 보기</button></div>`
+      : `<div class="card end"><p>오늘 복습 끝</p></div>`);
+    $("#quit").onclick = () => box.close();
+    if (!x) return;
+    $("#see").onclick = () => {
+      $("#ans").hidden = false;
+      $(".foot", box).innerHTML = '<button class="b" id="no">잊었어요</button><button class="b k" id="yes">기억나요</button>';
+      $("#no").onclick = () => grade(x, false);
+      $("#yes").onclick = () => grade(x, true);
+    };
+  }
+  function grade(x, ok) {
+    queue.shift();
+    if (!ok) { missed[x.n] = 1; queue.push(x); }
+    learn(x.n, ok && !missed[x.n] ? next(st.known[x.n].iv || 1) : 1);
+    write(STORE, st);
+    Sync.changed();
+    ask();
+  }
+  box.onclose = rest;
+  ask();
+  box.showModal();
+}
 function showMenu(on) {
   menu = on;
   $(".menu").hidden = !on;
@@ -290,7 +331,7 @@ addEventListener("scroll", () => { if (BOOKS) here(); }, { passive: true });
 
 /* ── 새 해설 ── 인터넷이 다시 되거나, 화면으로 돌아오거나, 켜 둔 채 1분이 지날 때마다 확인한다 */
 async function refresh() {
-  if (!BOOKS || !navigator.onLine || document.hidden || $("#pop").open || document.activeElement.tagName === "INPUT") return;
+  if (!BOOKS || !navigator.onLine || document.hidden || $("#pop").open || $("#quiz").open || document.activeElement.tagName === "INPUT") return;
   try {
     const meta = await (await fetch("data/meta.json", { cache: "no-cache" })).json(), old = ver;
     if (meta.v === old) return;
@@ -298,7 +339,7 @@ async function refresh() {
     if (ver !== old) keepPlace();
   } catch (e) {}
 }
-const wake = () => { if (BOOKS && !document.hidden) { refresh(); Sync.now(); } };
+const wake = () => { if (BOOKS && !document.hidden) { rest(); refresh(); Sync.now(); } };
 addEventListener("online", wake);
 document.addEventListener("visibilitychange", wake);
 setInterval(refresh, 60000);
