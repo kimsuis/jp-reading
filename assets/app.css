@@ -18,8 +18,9 @@ button:focus-visible, input:focus-visible { outline: 3px solid var(--blue); outl
 .top, main { max-width: 980px; margin: 0 auto; padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); }
 .top { padding-top: calc(22px + env(safe-area-inset-top)); padding-bottom: 14px; }
 .top h1 { font-size: 27px; font-weight: 700; line-height: 1.35; }
-.top label { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
-.top input { width: 92px; min-height: 44px; padding: 0 10px; border: 1px solid var(--ink); border-radius: 4px; background: #fff; font-weight: 600; }
+.at { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.at button { min-height: 44px; padding: 0 16px; background: var(--ink); color: #fff; border-radius: 4px; font-weight: 600; }
+.top input { width: 78px; min-height: 44px; padding: 0 10px; border: 1px solid var(--ink); border-radius: 4px; background: #fff; font-weight: 600; }
 .bar { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--ink); padding-top: env(safe-area-inset-top); }
 .bar > div { max-width: 980px; margin: 0 auto; padding: 8px 18px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; justify-content: space-between; }
 .pages { display: flex; overflow-x: auto; scrollbar-width: none; gap: 2px; margin-left: -10px; }

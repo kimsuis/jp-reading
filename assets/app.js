@@ -10,7 +10,7 @@ const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&a
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const write = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
 const app = $("#app");
-const st = Object.assign({ known: {}, hide: false, left: false, total: {} }, read(STORE, {}));
+const st = Object.assign({ known: {}, hide: false, left: false, total: {}, fix: {} }, read(STORE, {}));
 let BOOKS = null, seen = null;
 
 /* ── 잠금 해제 ── */
@@ -47,12 +47,21 @@ function lock(msg) {
 const sentence = s => esc(s).replace(/\[\[(.*?)\]\]/g, "<mark>$1</mark>").replace(/\{(.*?)\|(.*?)\}/g, "<ruby>$1<rt>$2</rt></ruby>");
 const useLine = (use, say) => !use ? "" : `<p class="use">${use === "회화" ? "회화에서도 써요" : use === "글말" ? "글말" : "전문어"}${say ? ` → 회화는 <span class="jp" lang="ja">${esc(say)}</span>` : ""}</p>`;
 const part = ([w, r, m, use, say, tip]) => `<li><b class="jp" lang="ja">${esc(w)}</b>${r === w ? "" : `<span class="jp read" lang="ja">${esc(r)}</span>`}${esc(m)}${useLine(use, say)}<p>${esc(tip)}</p></li>`;
-// 글씨 크기나 가로·세로를 바꾸면 쪽이 달라진다. 앱에 보이는 전체 쪽수로 비율을 맞춰 옮긴다. 표지·목차(front)는 그대로다
+// 글씨 크기나 가로·세로를 바꾸면 앱의 쪽이 달라진다. 확인된 기준점(fix, 직접 맞춘 쪽)과 책 끝 사이를 비율로 나눠 옮긴다
+const totalOf = b => st.total[b.title] || b.now;
+const exact = b => totalOf(b) === b.pages;
+const posOf = (b, at) => at[0] - 1 + (at[1] - 1) / b.lines;
 function pageOf(b, x) {
-  const total = st.total[b.title];
-  if (!total) return x.at[0];
-  const pos = x.at[0] - 1 + (x.at[1] - 1) / b.lines;
-  return Math.floor(b.front + (pos - b.front) * (total - b.front) / (b.pages - b.front)) + 1;
+  if (exact(b)) return x.at[0];
+  const total = totalOf(b), mine = (st.fix[b.title] || {})[total] || {}, pos = posOf(b, x.at);
+  if (mine[x.n]) return mine[x.n];
+  const pts = ((b.fix || {})[total] || []).map(f => [posOf(b, f), f[2] - 1])
+    .concat(b.notes.filter(y => mine[y.n]).map(y => [posOf(b, y.at), mine[y.n] - .5])).sort((p, q) => p[0] - q[0]);
+  if (!pts.length) pts.push([b.front, b.front]);
+  pts.push([b.pages, total]);
+  const k = Math.min(Math.max(pts.findIndex(p => p[0] > pos), 1), pts.length - 1), [p, q] = [pts[k - 1], pts[k]];
+  const [r, s] = pos < p[0] ? [p, pts[pts.length - 1]] : [p, q];   // 첫 기준점보다 앞은 책 전체의 비율로
+  return Math.max(1, Math.floor(p[1] + (pos - p[0]) * (s[1] - r[1]) / (s[0] - r[0] || 1) + 1e-6) + 1);
 }
 // 앱의 본문 검색에 붙여 넣을 말. 짧은 단어는 여러 곳에서 걸리므로 옆 글자까지 12자를 담는다
 function query(x) {
@@ -64,26 +73,38 @@ function query(x) {
 function note(b, x) {
   const ans = `<div class="ans">${x.r === x.w ? "" : `<p class="jp read" lang="ja">${esc(x.r)}</p>`}<p class="mean">${esc(x.m)}</p>${useLine(x.use, x.say)}
     ${x.ko ? `<p class="ko">${esc(x.ko)}</p>` : ""}<p>${esc(x.note)}</p>${x.parts ? `<ul class="parts">${x.parts.map(part).join("")}</ul>` : ""}</div>`;
-  return `<article data-n="${x.n}"><div class="where"><span>${x.n}번${st.total[b.title] ? "" : ` · ${x.at[1]}째 줄`}</span><button data-copy="${esc(query(x))}">검색어 복사</button><button data-known="${x.n}" aria-pressed="${!!st.known[x.n]}">외웠어요</button></div>
+  return `<article data-n="${x.n}"><div class="where"><span>${x.n}번${exact(b) ? ` · ${x.at[1]}째 줄` : ""}</span>${exact(b) ? "" : `<button data-fix="${x.n}">쪽 고치기</button>`}<button data-copy="${esc(query(x))}">검색어 복사</button><button data-known="${x.n}" aria-pressed="${!!st.known[x.n]}">외웠어요</button></div>
     <div><h3 class="jp word${x.w.length > 12 ? " long" : ""}" lang="ja">${esc(x.w)}</h3>${x.w.length > 30 ? "" : `<p class="jp sent" lang="ja">${sentence(x.s)}</p>`}</div>
     ${st.hide ? `<button class="show">뜻 보기</button><template>${ans}</template>` : ans}</article>`;
 }
 function draw() {
   const on = x => !st.left || !st.known[x.n];
   const pages = [...new Set(BOOKS.flatMap(b => b.notes.filter(on).map(x => pageOf(b, x))))];
-  app.innerHTML = `<header class="top">${BOOKS.map((b, i) => `<h1 class="jp" lang="ja">${esc(b.title)}</h1><label>앱에 보이는 전체 쪽수<input type="number" inputmode="numeric" data-total="${i}" min="${b.front + 1}" value="${st.total[b.title] || b.pages}"></label>`).join("")}</header>
+  app.innerHTML = `<header class="top">${BOOKS.map((b, i) => `<h1 class="jp" lang="ja">${esc(b.title)}</h1><form class="at" data-b="${i}"><label for="cur${i}">앱 쪽수</label><input id="cur${i}" name="cur" type="number" inputmode="numeric" min="1" placeholder="지금" aria-label="지금 쪽"><span>/</span><input name="total" type="number" inputmode="numeric" min="${b.front + 1}" value="${totalOf(b)}" aria-label="전체 쪽"><button>찾기</button></form>`).join("")}</header>
     <div class="bar"><div><nav class="pages" aria-label="쪽">${pages.map(p => `<button data-p="${p}">${p}</button>`).join("")}</nav>
     <div class="tools"><button data-t="hide" aria-pressed="${st.hide}">뜻 가리기</button><button data-t="left" aria-pressed="${st.left}">안 외운 것만</button></div></div></div>
     <main>${BOOKS.map(b => pages.map(p => {
       const list = b.notes.filter(x => pageOf(b, x) === p && on(x));
-      return list.length ? `<section id="p${p}"><h2>${st.total[b.title] ? "약 " : ""}${p}쪽</h2>${list.map(x => note(b, x)).join("")}</section>` : "";
+      return list.length ? `<section id="p${p}"><h2>${exact(b) ? "" : "약 "}${p}쪽</h2>${list.map(x => note(b, x)).join("")}</section>` : "";
     }).join("")).join("") || '<p class="none">다 외웠어요</p>'}</main>`;
   $$("[data-p]").forEach(b => { b.onclick = () => $("#p" + b.dataset.p).scrollIntoView(); });
   $$("[data-t]").forEach(b => { b.onclick = () => { st[b.dataset.t] = !st[b.dataset.t]; keepPlace(); }; });
-  $$("[data-total]").forEach(i => { i.onchange = () => {
-    const b = BOOKS[i.dataset.total], n = Math.round(+i.value);
-    n > b.front && n !== b.pages ? st.total[b.title] = n : delete st.total[b.title];
-    write(STORE, st); draw();
+  $$(".at").forEach(f => { f.onsubmit = e => {
+    e.preventDefault();
+    const b = BOOKS[f.dataset.b], total = Math.round(+f.elements.total.value), cur = Math.round(+f.elements.cur.value);
+    if (total > b.front) st.total[b.title] = total;
+    write(STORE, st);
+    draw();
+    const to = cur && $$("section").sort((p, q) => Math.abs(p.id.slice(1) - cur) - Math.abs(q.id.slice(1) - cur))[0];
+    if (to) to.scrollIntoView();
+  }; });
+  $$("[data-fix]").forEach(b => { b.onclick = () => {
+    const n = b.dataset.fix, k = BOOKS.find(x => x.notes.some(y => y.n === +n)), x = k.notes.find(y => y.n === +n);
+    const v = Math.round(+prompt("앱에서는 몇 쪽인가요?", pageOf(k, x)));
+    if (!(v > 0 && v <= totalOf(k))) return;
+    const mine = st.fix[k.title] = st.fix[k.title] || {};
+    (mine[totalOf(k)] = mine[totalOf(k)] || {})[n] = v;
+    keepPlace();
   }; });
   $$("[data-copy]").forEach(b => { b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => {
     b.textContent = "복사했어요"; setTimeout(() => { b.textContent = "검색어 복사"; }, 1500);
